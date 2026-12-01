@@ -1,6 +1,22 @@
+# Dependencies and wrangler cache
 node_modules/
 .wrangler/
+
+# Secrets: Cloudflare token (.env) and Worker secrets (.dev.vars)
 .env*
 !.env.example
 .dev.vars*
+
+# Local notes for Claude Code
 CLAUDE.md
+.claude/settings.local.json
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
