@@ -3,12 +3,12 @@
 import type { Env } from "../env";
 import { escapeHtml, tg } from "../telegram/api";
 
-interface Tier {
+export interface Tier {
   maxKm: number;
   minScore: number;
 }
 
-interface NotifySettings {
+export interface NotifySettings {
   tiers: Tier[];
   unknownDistanceKm: number; // treat unknown city as this far
   perRun: number;
@@ -47,16 +47,14 @@ export async function notifyReviewed(env: Env): Promise<NotifyResult> {
             r.total_score, r.has_ac, r.summary
        FROM ads a
        JOIN reviews r ON r.id = (SELECT MAX(id) FROM reviews WHERE ad_id = a.id)
-      WHERE a.status = 'reviewed'
+      WHERE a.status = 'reviewed' AND a.removed_at IS NULL
       ORDER BY r.total_score DESC
       LIMIT ?`,
   ).bind(s.perRun).all<Row>();
 
   for (const ad of results) {
-    const km = ad.distance_km ?? s.unknownDistanceKm;
-    const tier = s.tiers.find((t) => km <= t.maxKm);
-    if (!tier || ad.total_score < tier.minScore) {
-      const why = tier ? `оценка ${ad.total_score} < ${tier.minScore} для ${km} км` : `дальше ${km} км`;
+    const why = tierReason(s, ad.distance_km, ad.total_score);
+    if (why) {
       await env.DB.prepare("UPDATE ads SET status = 'skipped', status_reason = ? WHERE id = ?").bind(why, ad.id).run();
       result.skipped++;
       continue;
@@ -70,6 +68,14 @@ export async function notifyReviewed(env: Env): Promise<NotifyResult> {
     }
   }
   return result;
+}
+
+// null = send it, otherwise why not. Tiers are sorted by maxKm.
+export function tierReason(s: NotifySettings, distanceKm: number | null, score: number): string | null {
+  const km = distanceKm ?? s.unknownDistanceKm;
+  const tier = s.tiers.find((t) => km <= t.maxKm);
+  if (!tier) return `дальше ${km} км`;
+  return score < tier.minScore ? `оценка ${score} < ${tier.minScore} для ${km} км` : null;
 }
 
 async function sendAd(env: Env, ad: Row): Promise<void> {

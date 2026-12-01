@@ -3,10 +3,11 @@
 import { checkTurboUrl, fetchTurbo } from "./fetch";
 import { parseListPage, type ListingCard } from "./parse-list";
 
-const MAX_PAGES = 5;
+const MAX_PAGES = 10;
 const PAUSE_MS = 1500;
 
-export async function runSearch(searchUrl: string): Promise<{ cards: ListingCard[]; pages: number }> {
+// complete = all pages were read (not cut by MAX_PAGES).
+export async function runSearch(searchUrl: string): Promise<{ cards: ListingCard[]; pages: number; complete: boolean }> {
   let url: URL | null = checkTurboUrl(searchUrl);
   const cards: ListingCard[] = [];
   const seen = new Set<string>();
@@ -24,7 +25,7 @@ export async function runSearch(searchUrl: string): Promise<{ cards: ListingCard
     }
     url = page.nextUrl ? checkTurboUrl(page.nextUrl) : null;
   }
-  return { cards, pages };
+  return { cards, pages, complete: url === null };
 }
 
 function sleep(ms: number): Promise<void> {

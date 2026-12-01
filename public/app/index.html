@@ -46,14 +46,63 @@
            text-align: center; text-decoration: none; cursor: pointer; background: var(--card); color: var(--text); }
   .actions .on { background: var(--btn); color: var(--btn-text); }
   .err { color: #e74c3c; padding: 20px 0; }
+  .tabs { display: flex; gap: 6px; padding: 8px 12px 0; }
+  .tabs button { flex: 1; padding: 7px 4px; border: 0; border-radius: 8px; background: var(--card);
+                 color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+  .tabs button.on { background: var(--btn); color: var(--btn-text); }
+  .reason { font-size: 13px; color: #e67e22; }
+  .reason.ai { color: #c0392b; }
+  .reason.me { color: var(--hint); }
+  .gone { font-size: 13px; color: #c0392b; }
+  .row.removed img { filter: grayscale(1); opacity: .7; }
+  .gear { border: 0; background: none; font-size: 20px; padding: 0 2px; cursor: pointer; line-height: 1; }
+  .gear:disabled { opacity: .4; cursor: default; }
+  #run.spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .box h3 { margin: 0 0 8px; font-size: 15px; }
+  .note { font-size: 13px; color: var(--hint); margin-top: 6px; }
+  .search { padding: 6px 0; border-top: 1px solid var(--bg); }
+  .search:first-of-type { border-top: 0; }
+  details summary { cursor: pointer; color: var(--link); font-size: 14px; margin-top: 6px; }
+  .pre { white-space: pre-wrap; font-size: 13px; margin-top: 6px; }
+  code { font-size: 12px; word-break: break-all; }
+  .link { border: 0; background: none; color: var(--link); font: inherit; padding: 0; cursor: pointer; }
+  .form label.f { display: block; font-size: 13px; color: var(--hint); margin: 10px 0 3px; }
+  .form textarea { width: 100%; min-height: 64px; padding: 8px; border: 1px solid var(--card); border-radius: 8px;
+    background: var(--bg); color: var(--text); font: inherit; font-size: 14px; resize: vertical; }
+  .form input[type=text], .form input[type=number], .form select {
+    width: 100%; padding: 8px; border: 1px solid var(--card); border-radius: 8px;
+    background: var(--bg); color: var(--text); font: inherit; }
+  .pair { display: flex; gap: 8px; } .pair > * { flex: 1; min-width: 0; }
+  .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; }
+  .checks label { display: flex; align-items: center; gap: 4px; }
+  .models { max-height: 240px; overflow-y: auto; border: 1px solid var(--card); border-radius: 8px; padding: 6px 8px; margin-top: 6px; }
+  .models label { display: flex; gap: 6px; align-items: center; padding: 3px 0; font-size: 14px; }
+  .models label.sub { padding-left: 18px; }
+  .models .cnt { color: var(--hint); font-size: 12px; margin-left: auto; }
+  .ok { color: #27ae60; }
+  .warn { background: #fff4d6; color: #8a6100; border-radius: 8px; padding: 6px 8px; font-size: 13px; margin-top: 8px; }
+  .rule { border: 1px solid var(--bg); border-radius: 8px; padding: 6px 8px; margin-top: 8px; }
+  .inline { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 14px; }
+  .inline input { width: 90px !important; }
+  .x { border: 0; background: none; color: #c0392b; font-size: 18px; cursor: pointer; padding: 0 4px; }
+  h4 { margin: 16px 0 0; font-size: 15px; }
 </style>
 </head>
 <body>
 <header>
   <span class="lamp" id="lamp" title=""></span>
   <h1 id="title">Рейтинг</h1>
+  <button class="gear" id="run" title="Проверить сейчас">🔄</button>
+  <button class="gear" id="gear" title="Настройки">⚙️</button>
 </header>
 <div id="health-text"></div>
+<div class="tabs" id="tabs">
+  <button data-tab="top" class="on">Рейтинг</button>
+  <button data-tab="queue">Очередь</button>
+  <button data-tab="refused">Отказы</button>
+  <button data-tab="removed">Снятые</button>
+</div>
 <main id="app"><div class="empty">Загрузка…</div></main>
 
 <script>
@@ -68,7 +117,10 @@ async function api(path, options = {}) {
     headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": initData, ...(options.headers || {}) },
   });
   if (res.status === 401) throw new Error("Нет доступа. Откройте приложение из бота.");
-  if (!res.ok) throw new Error("Ошибка " + res.status);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || "Ошибка " + res.status);
+  }
   return res.json();
 }
 
@@ -85,7 +137,10 @@ function openLink(url) {
   if (tg && tg.openLink) tg.openLink(url); else window.open(url, "_blank");
 }
 
+let running = false; // "check now" in progress: keep its text on screen
+
 async function loadHealth() {
+  if (running) return;
   try {
     const h = await api("/api/health");
     document.getElementById("lamp").className = "lamp " + h.lamp;
@@ -126,7 +181,674 @@ async function showTop() {
   }
 }
 
+let currentTab = "top";
+
+function setTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  document.getElementById("tabs").style.display = "";
+  if (tab === "top") showTop();
+  else if (tab === "queue") showQueue();
+  else if (tab === "removed") showRemoved();
+  else showRefused();
+}
+
+function showCurrent() { setTab(currentTab); }
+
+// Where the Back button leads from the current screen.
+let goBack = showCurrent;
+
+function plainRow(a, extra) {
+  return `<div class="row" data-id="${esc(a.id)}">
+    <img src="${esc(a.photo)}" alt="" loading="lazy">
+    <div>
+      <div class="t">${esc(a.name)}, ${esc(a.year)} ${a.total_score != null ? badge(a.total_score) : ""}</div>
+      <div class="s">${esc(a.price)} ₼ · ${esc(a.city)} · ${a.distance_km ?? "?"} км · ${esc(a.engine)}${a.fuel ? " · " + esc(a.fuel) : ""}</div>
+      ${extra}
+    </div>
+  </div>`;
+}
+
+function bindRows() {
+  app.querySelectorAll(".row").forEach((el) => el.addEventListener("click", () => showAd(el.dataset.id)));
+}
+
+async function showQueue() {
+  document.getElementById("title").textContent = "Очередь";
+  if (tg) tg.BackButton.hide();
+  app.innerHTML = '<div class="empty">Загрузка…</div>';
+  try {
+    const { ads } = await api("/api/queue");
+    let html = `<div class="section">Ждут разбора ИИ (${ads.length})</div>`;
+    html += ads.length
+      ? ads.map((a) => plainRow(a, `<div class="s">В очереди с ${esc(a.first_seen.slice(0, 16).replace("T", " "))}</div>`)).join("")
+      : '<div class="empty">Очередь пуста</div>';
+    app.innerHTML = html;
+    bindRows();
+  } catch (e) {
+    app.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+async function showRefused() {
+  document.getElementById("title").textContent = "Отказы";
+  if (tg) tg.BackButton.hide();
+  app.innerHTML = '<div class="empty">Загрузка…</div>';
+  try {
+    const { ads } = await api("/api/refused");
+    const groups = [
+      ["filtered_out", "Отсеял фильтр", ""],
+      ["skipped", "Низкая оценка ИИ", "ai"],
+      ["rejected", "Вы отклонили 👎", "me"],
+    ];
+    let html = "";
+    for (const [status, title, cls] of groups) {
+      const list = ads.filter((a) => a.status === status);
+      html += `<div class="section">${title} (${list.length})</div>`;
+      html += list.length
+        ? list.map((a) => plainRow(a, a.status_reason ? `<div class="reason ${cls}">${esc(a.status_reason)}</div>` : "")).join("")
+        : '<div class="empty">Нет</div>';
+    }
+    app.innerHTML = html;
+    bindRows();
+  } catch (e) {
+    app.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+// "2026-12-01T10:15:00Z" -> local "01.12.2026 14:15"
+function dateTime(iso) {
+  const d = new Date(iso);
+  return d.toLocaleDateString("ru-RU") + " " + d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+}
+
+const STATUS_LABEL = { interesting: "👍 было интересно", rejected: "👎 вы отклонили", sent: "присылал в бот",
+  skipped: "низкая оценка ИИ", reviewed: "разобран ИИ", new: "не успел разобрать" };
+
+async function showRemoved() {
+  document.getElementById("title").textContent = "Снятые";
+  if (tg) tg.BackButton.hide();
+  app.innerHTML = '<div class="empty">Загрузка…</div>';
+  try {
+    const { ads } = await api("/api/removed");
+    let html = `<div class="section">Сняты с продажи (${ads.length})</div>`;
+    html += ads.length
+      ? ads.map((a) => {
+          const change = a.first_price != null && a.first_price !== a.price ? ` (была ${esc(a.first_price)} ₼)` : "";
+          return plainRow(a, `<div class="gone">Снято ${esc(dateTime(a.removed_at))} · цена ${esc(a.price)} ₼${change}</div>
+            <div class="s">${esc(STATUS_LABEL[a.status] || a.status)} · в продаже с ${esc(dateTime(a.first_seen))}</div>`);
+        }).join("")
+      : '<div class="empty">Пока никто не снят</div>';
+    app.innerHTML = html;
+    app.querySelectorAll(".row").forEach((el) => el.classList.add("removed"));
+    bindRows();
+  } catch (e) {
+    app.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+// Settings page: search+filter, notify+rank, AI. Each value is edited in one place.
+let catalog = null;
+
+async function loadCatalog() {
+  if (!catalog) catalog = await api("/api/catalog");
+  return catalog;
+}
+
+// Labels for option values; falls back to the raw value without the catalog.
+function labels(list, values) {
+  return values.map((v) => (list || []).find((o) => o.value === v)?.label || v);
+}
+
+async function showSettings() {
+  goBack = showCurrent;
+  document.getElementById("tabs").style.display = "none";
+  document.getElementById("title").textContent = "Настройки";
+  if (tg) tg.BackButton.show();
+  app.innerHTML = '<div class="empty">Загрузка…</div>';
+  try {
+    const s = await api("/api/settings");
+    await loadCatalog().catch(() => null); // only for names; the page works without it
+    const f = s.filter || {}, n = s.notify || {}, ai = s.ai || {}, rank = s.rank || {};
+    const models = ai.models || (ai.model ? [ai.model] : []);
+    const x = s.searches[0];
+    const p = x ? new URL(x.url).searchParams : new URLSearchParams();
+    const all = (k) => p.getAll(k).filter((v) => v !== "");
+    const c = catalog || {};
+    const years = [p.get("q[year_from]"), p.get("q[year_to]")];
+    const state = [p.get("q[crashed]") === "0" ? "не бита" : "", p.get("q[painted]") === "0" ? "не крашена" : ""].filter(Boolean);
+
+    const engines = (f.engines || []).map((e) => `<li>${esc(e.label)}</li>`).join("");
+    const tiers = (n.tiers || []).map((t) => `<li>до ${t.maxKm} км — оценка от ${t.minScore}</li>`).join("");
+
+    app.innerHTML = `
+      ${tg ? "" : '<button class="back" id="back">← Назад</button>'}
+      ${yearWarnings(x ? x.url : "", f.engines).map((w) => `<div class="warn">⚠️ ${esc(w)}</div>`).join("")}
+
+      <div class="box">
+        <h3>🔎 Поиск и отбор <button class="link" data-edit="search" style="float:right">Изменить</button></h3>
+        ${x ? `<div>${x.enabled ? "✅" : "⏸"} <b>${esc(x.name)}</b></div>
+          <div class="s">${x.last_run ? "Проверен " + esc(dateTime(x.last_run)) : "Ещё не запускался"}</div>
+          ${x.last_error ? `<div class="gone">${esc(x.last_error)}</div>` : ""}` : '<div class="s">Поиск ещё не настроен</div>'}
+        <div class="kv" style="margin-top:6px">
+          <b>Марка</b><span>${esc(labels(c.makes, all("q[make][]")).join(", ") || "любая")}</span>
+          <b>Модели</b><span>${esc(labels(c.models, all("q[model][]")).join(", ") || "все")}</span>
+          <b>Годы</b><span>${esc(years[0] || "…")} – ${esc(years[1] || "…")}</span>
+          <b>Цена</b><span>до ${esc(f.maxPrice)} ₼</span>
+          <b>Коробка</b><span>${esc(labels(c.gearboxes, all("q[transmission][]")).join(", ") || "любая")}</span>
+          ${state.length ? `<b>Состояние</b><span>${state.join(", ")}</span>` : ""}
+          ${p.get("q[mileage_to]") ? `<b>Пробег</b><span>до ${esc(p.get("q[mileage_to]"))} км</span>` : ""}
+          <b>Расстояние</b><span>до ${esc(f.maxDistanceKm)} км от Баку</span>
+        </div>
+        <div class="note">Моторы, которые подходят:</div>
+        <ul style="margin:4px 0 0;padding-left:20px">${engines}</ul>
+        ${x ? `<a href="#" data-url="${esc(x.url)}" class="ext">Открыть поиск на Turbo.az</a>` : ""}
+      </div>
+
+      <div class="box">
+        <h3>📨 Отправка в бот <button class="link" data-edit="notify" style="float:right">Изменить</button></h3>
+        <ul style="margin:0;padding-left:20px">${tiers}</ul>
+        <div class="note">Город неизвестен — считаю ${esc(n.unknownDistanceKm)} км. За проход до ${esc(n.perRun)} машин.</div>
+        <div class="note">🏆 Рейтинг: −1 балл за каждые ${esc(rank.pricePenaltyPer)} ₼ цены и за каждые ${esc(rank.distancePenaltyPer)} км.</div>
+      </div>
+
+      <div class="box">
+        <h3>🤖 Анализ ИИ <button class="link" data-edit="ai" style="float:right">Изменить</button></h3>
+        <div class="kv">
+          <b>Модели</b><span>${esc(models.join(" → "))}</span>
+          <b>За проход</b><span>${esc(ai.adsPerRun)} машины</span>
+          <b>Фото</b><span>до ${esc(ai.maxPhotos)} шт.</span>
+        </div>
+        <details><summary>Промпт для оценки</summary><div class="pre">${esc(s.prompt)}</div></details>
+      </div>`;
+
+    app.querySelectorAll("a.ext").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openLink(a.dataset.url); }));
+    const editors = { search: showSearchEdit, notify: showNotifyEdit, ai: showAiEdit };
+    app.querySelectorAll("button[data-edit]").forEach((b) => b.addEventListener("click", () => editors[b.dataset.edit](s)));
+    const back = document.getElementById("back");
+    if (back) back.onclick = showCurrent;
+  } catch (e) {
+    app.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+// The only thing that can still disagree: an engine rule "from year X" above the search's last year.
+function yearWarnings(url, engines) {
+  if (!url) return [];
+  const yearTo = Number(new URL(url).searchParams.get("q[year_to]"));
+  return (engines || [])
+    .filter((e) => yearTo && e.yearFrom && e.yearFrom > yearTo)
+    .map((e) => `Мотор «${e.label}» с ${e.yearFrom} года, а поиск до ${yearTo}: это правило ничего не найдёт.`);
+}
+
+// ---- Notify tiers + rank.
+function showNotifyEdit(s) {
+  goBack = showSettings;
+  document.getElementById("tabs").style.display = "none";
+  document.getElementById("title").textContent = "Отправка в бот";
+  if (tg) tg.BackButton.show();
+  const n = s.notify, rank = s.rank || { pricePenaltyPer: 100, distancePenaltyPer: 20 };
+  let tiers = (n.tiers || []).map((t) => ({ ...t }));
+
+  app.innerHTML = `
+    ${tg ? "" : '<button class="back" id="back">← Назад</button>'}
+    <div class="form">
+      <h4>📨 Когда присылать в бот</h4>
+      <div class="note">Чем дальше машина, тем выше нужна оценка ИИ. Дальше последнего порога — не присылаю.</div>
+      <div id="n-tiers"></div>
+      <div class="actions"><button id="n-add-tier">＋ Добавить порог</button></div>
+      <div class="inline">Город неизвестен — считать <input type="number" id="n-unknownDistanceKm" value="${esc(n.unknownDistanceKm)}"> км</div>
+      <div class="inline">За проход присылать до <input type="number" id="n-perRun" value="${esc(n.perRun)}"> машин</div>
+
+      <h4>🏆 Рейтинг</h4>
+      <div class="inline">−1 балл за каждые <input type="number" id="n-pricePenaltyPer" value="${esc(rank.pricePenaltyPer)}"> ₼</div>
+      <div class="inline">−1 балл за каждые <input type="number" id="n-distancePenaltyPer" value="${esc(rank.distancePenaltyPer)}"> км</div>
+
+      <div class="actions"><button id="n-save" class="on">Сохранить и применить</button></div>
+      <div id="n-result" class="note"></div>
+    </div>`;
+  const $ = (id) => document.getElementById(id);
+
+  function readTiers() {
+    return [...app.querySelectorAll("#n-tiers .inline")].map((el) => ({
+      maxKm: Number(el.querySelector('[data-k="maxKm"]').value),
+      minScore: Number(el.querySelector('[data-k="minScore"]').value),
+    }));
+  }
+  function renderTiers() {
+    $("n-tiers").innerHTML = tiers.map((t, i) => `<div class="inline">
+        до <input type="number" data-k="maxKm" value="${esc(t.maxKm)}"> км — оценка от
+        <input type="number" data-k="minScore" value="${esc(t.minScore)}">
+        <button class="x" data-del="${i}" title="Убрать">✕</button></div>`).join("");
+    app.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
+      tiers = readTiers(); tiers.splice(Number(b.dataset.del), 1); renderTiers();
+    }));
+  }
+  $("n-add-tier").addEventListener("click", () => {
+    tiers = readTiers();
+    const last = tiers[tiers.length - 1];
+    tiers.push({ maxKm: last ? last.maxKm + 100 : 150, minScore: last ? Math.min(100, last.minScore + 10) : 50 });
+    renderTiers();
+  });
+  $("n-save").addEventListener("click", async () => {
+    const body = {
+      notify: { tiers: readTiers(), unknownDistanceKm: $("n-unknownDistanceKm").value, perRun: $("n-perRun").value },
+      rank: { pricePenaltyPer: $("n-pricePenaltyPer").value, distancePenaltyPer: $("n-distancePenaltyPer").value },
+    };
+    await saveAndReport("/api/settings/notify", body, $("n-result"));
+  });
+  const back = $("back");
+  if (back) back.onclick = showSettings;
+  renderTiers();
+}
+
+// Save, then show what moved in the DB.
+async function saveAndReport(path, body, out) {
+  out.className = "note";
+  out.textContent = "Сохраняю и пересчитываю объявления…";
+  try {
+    const r = await api(path, { method: "PUT", body: JSON.stringify(body) });
+    const c = r.recheck;
+    if (tg) tg.HapticFeedback.notificationOccurred("success");
+    out.className = "note ok";
+    out.innerHTML = `Сохранено. Применил к базе:<br>
+      вернул в очередь на разбор ИИ: <b>${c.reopened}</b><br>
+      убрал из очереди в «Отказы»: <b>${c.filteredOut}</b><br>
+      пришлю в бот (прошли пороги): <b>${c.unskipped}</b><br>
+      больше не пришлю (не прошли пороги): <b>${c.skipped}</b><br>
+      <button class="link" id="done">← К настройкам</button>`;
+    document.getElementById("done").addEventListener("click", showSettings);
+    return r;
+  } catch (e) {
+    out.className = "gone";
+    out.textContent = e.message;
+    return null;
+  }
+}
+
+// ---- AI editor: requirements -> prompt, models, limits.
+const CRITERIA = [
+  ["body", "Кузов", "оценка 0–10"], ["rust", "Ржавчина", "оценка 0–10, 10 = нет"],
+  ["accident", "Следы ДТП", "текст"], ["interior", "Салон", "оценка 0–10"],
+  ["ac", "Кондиционер", "есть / нет / не понять"], ["mileage", "Реальный пробег", "текст"],
+  ["engine", "Мотор", "текст"],
+];
+const WEIGHTS = [[3, "Очень важно"], [2, "Важно"], [1, "Немного"], [0, "Не влияет"]];
+
+async function showAiEdit(s) {
+  goBack = showSettings;
+  document.getElementById("tabs").style.display = "none";
+  document.getElementById("title").textContent = "Анализ ИИ";
+  if (tg) tg.BackButton.show();
+  const r = s.requirements;
+  if (!r) {
+    app.innerHTML = '<div class="err">Требований нет в базе. Примените миграцию 0012_requirements.sql.</div>';
+    return;
+  }
+  const ai = s.ai || {};
+  const models = ai.models || (ai.model ? [ai.model] : []);
+  const lines = (list) => esc((list || []).join("\n"));
+  const area = (id, value, rows = 3) => `<textarea id="${id}" rows="${rows}">${esc(value)}</textarea>`;
+
+  app.innerHTML = `
+    ${tg ? "" : '<button class="back" id="back">← Назад</button>'}
+    <div class="form">
+      <div class="note">Пишите обычным языком. Из этого собирается промпт; названия полей ответа ИИ добавляются сами.</div>
+
+      <h4>👤 Кто и зачем</h4>
+      <label class="f">Кто оценивает машину</label>${area("a-role", r.role, 2)}
+      <label class="f">Что важно покупателю</label>${area("a-goal", r.goal)}
+      <label class="f">Как оценивать</label>${area("a-howTo", r.howTo, 4)}
+
+      <h4>🔍 Что проверить и насколько это важно</h4>
+      ${CRITERIA.map(([k, title, kind]) => `<div class="rule">
+        <div class="inline" style="margin:0;justify-content:space-between"><b>${title}</b>
+          <select data-w="${k}" style="width:auto">${WEIGHTS.map(([w, l]) => `<option value="${w}"${r.criteria[k].weight === w ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="s">${kind}. На что смотреть:</div>
+        <textarea data-t="${k}" rows="3">${esc(r.criteria[k].text)}</textarea></div>`).join("")}
+      <label class="f">Кредит, рассрочка, обмен — что искать в тексте</label>${area("a-credit", r.credit, 2)}
+
+      <h4>✅ Требования</h4>
+      <label class="f">Обязательно (по одному в строке)</label>
+      <textarea id="a-mustHave" rows="3" placeholder="родной мотор&#10;без сварки порогов">${lines(r.mustHave)}</textarea>
+      <div class="inline">Если нарушено — оценка не выше <input type="number" id="a-mustHaveCap" value="${esc(r.mustHaveCap)}"></div>
+      <label class="f">Будет плюсом (по одному в строке)</label>
+      <textarea id="a-pluses" rows="3" placeholder="кожаный салон&#10;сервисная книжка">${lines(r.pluses)}</textarea>
+      <label class="f">Дополнительно</label>${area("a-extra", r.extra, 3)}
+      <div class="inline">Вывод: <input type="text" id="a-summarySentences" value="${esc(r.summarySentences)}" style="width:60px!important"> предложения</div>
+
+      <h4>⚙️ ИИ</h4>
+      <label class="f">Модели Gemini по очереди (по одной в строке)</label>
+      <textarea id="a-models" rows="2">${esc(models.join("\n"))}</textarea>
+      <div class="inline">Машин за проход (раз в 15 мин) <input type="number" id="a-adsPerRun" value="${esc(ai.adsPerRun)}"></div>
+      <div class="inline">Фото на машину до <input type="number" id="a-maxPhotos" value="${esc(ai.maxPhotos)}"></div>
+      <div class="note" id="a-load"></div>
+
+      <div class="actions">
+        <button id="a-preview">Посмотреть промпт</button>
+        <button id="a-save" class="on">Сохранить</button>
+      </div>
+      <div id="a-result" class="note"></div>
+      <div id="a-prompt" class="box pre" style="display:none"></div>
+
+      <h4>🧪 Проверить на машине</h4>
+      <div class="note">Новый промпт на уже оценённой машине. Ничего не сохраняется. Занимает до минуты.</div>
+      <select id="a-ad"><option value="">Загрузка…</option></select>
+      <div class="actions"><button id="a-test">Проверить</button></div>
+      <div id="a-test-result"></div>
+    </div>`;
+
+  const $ = (id) => document.getElementById(id);
+  const splitLines = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean);
+
+  function collect() {
+    const criteria = {};
+    for (const [k] of CRITERIA) {
+      criteria[k] = { text: app.querySelector(`[data-t="${k}"]`).value, weight: Number(app.querySelector(`[data-w="${k}"]`).value) };
+    }
+    return {
+      requirements: {
+        role: $("a-role").value, goal: $("a-goal").value, howTo: $("a-howTo").value, criteria,
+        credit: $("a-credit").value, mustHave: splitLines($("a-mustHave").value),
+        mustHaveCap: Number($("a-mustHaveCap").value), pluses: splitLines($("a-pluses").value),
+        extra: $("a-extra").value, summarySentences: $("a-summarySentences").value,
+      },
+      ai: { models: splitLines($("a-models").value), adsPerRun: Number($("a-adsPerRun").value), maxPhotos: Number($("a-maxPhotos").value) },
+    };
+  }
+
+  // Cloudflare free plan: 50 outgoing requests per cron run (search pages, ad pages, photos, AI, Telegram).
+  function load() {
+    const a = collect().ai;
+    const n = 3 + a.adsPerRun * (1 + a.maxPhotos + 2 * Math.max(1, a.models.length)); // +3 extra ad pages
+    $("a-load").className = n > 30 ? "warn" : "note";
+    $("a-load").textContent = `Разбор ИИ: до ${n} запросов за проход.` +
+      (n > 30 ? " Вместе с поиском и отправкой можно превысить лимит 50 запросов бесплатного тарифа Cloudflare — уменьшите машины или фото." : "");
+  }
+  ["a-adsPerRun", "a-maxPhotos", "a-models"].forEach((id) => $(id).addEventListener("input", load));
+  load();
+
+  $("a-preview").addEventListener("click", async () => {
+    try {
+      const { prompt, error } = await api("/api/prompt/preview", { method: "POST", body: JSON.stringify(collect()) });
+      if (error) throw new Error(error);
+      $("a-prompt").style.display = "";
+      $("a-prompt").textContent = prompt;
+      $("a-result").textContent = "";
+    } catch (e) {
+      $("a-result").className = "gone";
+      $("a-result").textContent = e.message;
+    }
+  });
+
+  $("a-save").addEventListener("click", async () => {
+    const res = $("a-result");
+    try {
+      await api("/api/settings/ai", { method: "PUT", body: JSON.stringify(collect()) });
+      if (tg) tg.HapticFeedback.notificationOccurred("success");
+      res.className = "note ok";
+      res.textContent = "Сохранено. Новые машины ИИ будет оценивать по новому промпту.";
+    } catch (e) {
+      res.className = "gone";
+      res.textContent = e.message;
+    }
+  });
+
+  // Cars to test on: those with an AI score.
+  try {
+    const { ads } = await api("/api/top");
+    $("a-ad").innerHTML = ads.length
+      ? ads.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}, ${esc(a.year)}, ${esc(a.price)} ₼ — оценка ${a.total_score}</option>`).join("")
+      : '<option value="">Нет оценённых машин</option>';
+  } catch (e) {
+    $("a-ad").innerHTML = `<option value="">${esc(e.message)}</option>`;
+  }
+
+  $("a-test").addEventListener("click", async () => {
+    const out = $("a-test-result");
+    out.innerHTML = '<div class="note">Гружу фото и спрашиваю ИИ…</div>';
+    try {
+      const t = await api("/api/prompt/test", {
+        method: "POST", body: JSON.stringify({ ...collect(), adId: $("a-ad").value }),
+      });
+      if (t.error) throw new Error(t.error);
+      const v = t.review;
+      const ac = v.has_ac === true ? "есть" : v.has_ac === false ? "нет" : "?";
+      out.innerHTML = `<div class="box">
+        <div><b>${esc(t.ad.name)}, ${esc(t.ad.year)}</b> · фото: ${t.photos} · ${esc(t.model)}</div>
+        <div style="margin:6px 0">Было ${t.old ? badge(t.old.total_score) : "—"} → стало ${badge(v.total_score)}</div>
+        <div class="kv">
+          <b>Кузов</b><span>${v.body_score}/10</span>
+          <b>Ржавчина</b><span>${v.rust_score}/10</span>
+          <b>Салон</b><span>${v.interior_score}/10</span>
+          <b>Кондиционер</b><span>${ac}</span>
+        </div>
+        <p><b>ДТП:</b> ${esc(v.accident_signs)}</p>
+        <p><b>Пробег:</b> ${esc(v.real_mileage_note)}</p>
+        <p><b>Мотор:</b> ${esc(v.engine_note)}</p>
+        <p><b>Новый вывод:</b> ${esc(v.summary)}</p>
+        ${t.old ? `<p class="s"><b>Старый вывод:</b> ${esc(t.old.summary)}</p>` : ""}
+      </div>`;
+    } catch (e) {
+      out.innerHTML = `<div class="gone">${esc(e.message)}</div>`;
+    }
+  });
+
+  const back = $("back");
+  if (back) back.onclick = showSettings;
+}
+
+// ---- Search and filter: one form. Price, fuel and engine volume of the Turbo.az link
+// are filled by the server from this same form, so nothing is set twice.
+
+// Link params this form controls; the rest of the link is kept as it is.
+const FORM_KEYS = ["q[make][]", "q[model][]", "q[year_from]", "q[year_to]", "q[transmission][]",
+  "q[crashed]", "q[painted]", "q[mileage_to]"];
+const DEFAULT_URL = "https://ru.turbo.az/autos?q%5Bsort%5D=price_asc&q%5Bused%5D=1";
+const FUELS = ["Бензин", "Дизель", "Газ", "Гибрид", "Электро", "Плагин-Гибрид", "Дизель-Гибрид", "Водородный"];
+
+async function showSearchEdit(s) {
+  goBack = showSettings;
+  document.getElementById("tabs").style.display = "none";
+  document.getElementById("title").textContent = "Поиск и отбор";
+  if (tg) tg.BackButton.show();
+  app.innerHTML = '<div class="empty">Загружаю марки и модели с Turbo.az…</div>';
+  try {
+    await loadCatalog();
+  } catch (e) {
+    app.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+    return;
+  }
+
+  const search = s.searches[0] || null;
+  const f = s.filter;
+  const base = new URL(search ? search.url : DEFAULT_URL);
+  const p = base.searchParams;
+  const all = (k) => p.getAll(k).filter((v) => v !== "");
+  const one = (k) => all(k)[0] || "";
+  let make = one("q[make][]");
+  const models = new Set(all("q[model][]"));
+  const boxes = new Set(all("q[transmission][]"));
+  let engines = (f.engines || []).map((e) => ({ ...e }));
+  const litersText = (list) => (list || []).map((x) => Number(x).toFixed(1)).join(", ");
+  const parseLiters = (t) => t.split(/[,; ]+/).filter(Boolean).map((x) => Number(x.replace(",", ".")));
+  const opts = (list, selected, empty) =>
+    (empty !== undefined ? `<option value="">${empty}</option>` : "") +
+    list.map((o) => `<option value="${esc(o.value)}"${o.value === selected ? " selected" : ""}>${esc(o.label)}</option>`).join("");
+
+  app.innerHTML = `
+    ${tg ? "" : '<button class="back" id="back">← Назад</button>'}
+    <div class="form">
+      <label class="f">Название</label>
+      <input type="text" id="f-name" maxlength="100" value="${esc(search ? search.name : "")}" placeholder="Например: W124 дизель до 5000">
+      <div class="checks" style="margin-top:6px">
+        <label><input type="checkbox" id="f-enabled"${!search || search.enabled ? " checked" : ""}> Поиск включён</label>
+      </div>
+
+      <h4>🚗 Какие машины</h4>
+      <label class="f">Марка</label>
+      <select id="f-make">${opts(catalog.makes, make, "Любая")}</select>
+      <label class="f">Модели <span id="f-mcount"></span></label>
+      <input type="text" id="f-mfind" placeholder="Найти модель…">
+      <div class="models" id="f-models"></div>
+      <label class="f">Год выпуска</label>
+      <div class="pair">
+        <input type="number" id="f-year_from" placeholder="от" value="${esc(one("q[year_from]"))}">
+        <input type="number" id="f-year_to" placeholder="до" value="${esc(one("q[year_to]"))}">
+      </div>
+      <label class="f">Коробка</label>
+      <div class="checks">${catalog.gearboxes.map((o) =>
+        `<label><input type="checkbox" name="box" value="${esc(o.value)}"${boxes.has(o.value) ? " checked" : ""}> ${esc(o.label)}</label>`).join("")}</div>
+      <label class="f">Состояние</label>
+      <div class="checks">
+        <label><input type="checkbox" id="f-crashed"${one("q[crashed]") === "0" ? " checked" : ""}> Не бита</label>
+        <label><input type="checkbox" id="f-painted"${one("q[painted]") === "0" ? " checked" : ""}> Не крашена</label>
+      </div>
+      <label class="f">Пробег до, км (пусто — любой)</label>
+      <input type="number" id="f-mileage_to" value="${esc(one("q[mileage_to]"))}">
+
+      <h4>💰 Цена и расстояние</h4>
+      <label class="f">Цена до, ₼</label>
+      <input type="number" id="f-maxPrice" value="${esc(f.maxPrice)}">
+      <label class="f">Расстояние от Баку до, км</label>
+      <input type="number" id="f-maxDistanceKm" value="${esc(f.maxDistanceKm)}">
+
+      <h4>🔧 Моторы</h4>
+      <div class="note">Топливо и объём для поиска на Turbo.az берутся отсюда. Модель, год и топливо проверяются на странице объявления.</div>
+      <div id="f-engines"></div>
+      <div class="actions"><button id="f-add-engine">＋ Добавить мотор</button></div>
+
+      <details${f.namePattern ? "" : " open"}><summary>Шаблон названия модели (для опытных)</summary>
+        <div class="note">Регулярное выражение по названию из карточки. Пусто — подходит любое из выбранных моделей.</div>
+        <input type="text" id="f-namePattern" value="${esc(f.namePattern)}">
+      </details>
+
+      <div id="f-warn"></div>
+      <div class="actions">
+        <button id="f-check">Проверить</button>
+        <button id="f-save" class="on">Сохранить и применить</button>
+      </div>
+      <div id="f-result" class="note"></div>
+      <details><summary>Ссылка на Turbo.az</summary><code id="f-url">${esc(search ? search.url : "")}</code>
+        <div><a href="#" id="f-open">Открыть</a></div></details>
+    </div>`;
+
+  const $ = (id) => document.getElementById(id);
+  const result = $("f-result");
+  let lastUrl = search ? search.url : "";
+
+  function renderModels() {
+    const find = $("f-mfind").value.trim().toLowerCase();
+    const list = catalog.models.filter((m) => make && m.make === make && (!find || m.label.toLowerCase().includes(find)));
+    $("f-models").innerHTML = !make
+      ? '<div class="s">Сначала выберите марку</div>'
+      : list.length
+        ? list.map((m) => `<label class="${m.group ? "sub" : ""}">
+            <input type="checkbox" value="${esc(m.value)}"${models.has(m.value) ? " checked" : ""}>
+            ${m.value.startsWith("group") ? `<b>${esc(m.label)}</b>` : esc(m.label)}
+            ${m.count ? `<span class="cnt">${m.count}</span>` : ""}</label>`).join("")
+        : '<div class="s">Ничего не найдено</div>';
+    $("f-models").querySelectorAll("input").forEach((i) => i.addEventListener("change", () => {
+      if (i.checked) models.add(i.value); else models.delete(i.value);
+      $("f-mcount").textContent = models.size ? `(выбрано: ${models.size})` : "(все)";
+    }));
+    $("f-mcount").textContent = models.size ? `(выбрано: ${models.size})` : "(все)";
+  }
+
+  function readEngines() {
+    return [...app.querySelectorAll("#f-engines .rule")].map((el) => {
+      const v = (k) => el.querySelector(`[data-k="${k}"]`).value.trim();
+      const e = { label: v("label"), fuel: v("fuel"), liters: parseLiters(v("liters")) };
+      if (v("yearFrom")) e.yearFrom = Number(v("yearFrom"));
+      if (v("namePattern")) e.namePattern = v("namePattern");
+      return e;
+    });
+  }
+  function renderEngines() {
+    $("f-engines").innerHTML = engines.map((e, i) => `<div class="rule">
+        <div class="inline" style="margin:0"><input type="text" data-k="label" value="${esc(e.label)}" placeholder="Название" style="flex:1;width:auto!important">
+          <button class="x" data-del-engine="${i}" title="Убрать">✕</button></div>
+        <div class="pair" style="margin-top:6px">
+          <select data-k="fuel">${FUELS.map((x) => `<option${x === e.fuel ? " selected" : ""}>${x}</option>`).join("")}</select>
+          <input type="text" data-k="liters" value="${esc(litersText(e.liters))}" placeholder="Объёмы, л">
+          <input type="number" data-k="yearFrom" value="${esc(e.yearFrom ?? "")}" placeholder="Год от">
+        </div>
+        <details${e.namePattern ? " open" : ""}><summary>Только для моделей (шаблон)</summary>
+          <input type="text" data-k="namePattern" value="${esc(e.namePattern ?? "")}" placeholder="Пусто — для всех моделей"></details>
+      </div>`).join("") || '<div class="s">Нет ни одного мотора — всё будет отсеяно.</div>';
+    app.querySelectorAll("[data-del-engine]").forEach((b) => b.addEventListener("click", () => {
+      engines = readEngines(); engines.splice(Number(b.dataset.delEngine), 1); renderEngines(); warn();
+    }));
+  }
+
+  // Form -> body. The server adds price, fuel and volume to the link from 'filter'.
+  function collect() {
+    const u = new URL(base.toString());
+    for (const k of FORM_KEYS) u.searchParams.delete(k);
+    const add = (k, v) => { if (v !== "" && v != null) u.searchParams.append(k, v); };
+    add("q[make][]", make);
+    if (make) models.forEach((m) => add("q[model][]", m));
+    for (const k of ["year_from", "year_to", "mileage_to"]) add(`q[${k}]`, $("f-" + k).value.trim());
+    app.querySelectorAll('input[name="box"]:checked').forEach((i) => add("q[transmission][]", i.value));
+    if ($("f-crashed").checked) add("q[crashed]", "0");
+    if ($("f-painted").checked) add("q[painted]", "0");
+    return {
+      name: $("f-name").value,
+      enabled: $("f-enabled").checked,
+      url: u.toString(),
+      filter: {
+        maxPrice: $("f-maxPrice").value, maxDistanceKm: $("f-maxDistanceKm").value,
+        namePattern: $("f-namePattern").value.trim(), engines: readEngines(),
+      },
+    };
+  }
+
+  function warn() {
+    const b = collect();
+    $("f-warn").innerHTML = yearWarnings(b.url, b.filter.engines).map((w) => `<div class="warn">⚠️ ${esc(w)}</div>`).join("");
+  }
+
+  $("f-make").addEventListener("change", () => { make = $("f-make").value; models.clear(); $("f-mfind").value = ""; renderModels(); });
+  $("f-mfind").addEventListener("input", renderModels);
+  app.querySelector(".form").addEventListener("input", warn);
+  $("f-add-engine").addEventListener("click", () => {
+    engines = readEngines(); engines.push({ label: "", fuel: "Бензин", liters: [] }); renderEngines();
+  });
+  $("f-open").addEventListener("click", (e) => { e.preventDefault(); if (lastUrl) openLink(lastUrl); });
+
+  $("f-check").addEventListener("click", async () => {
+    result.className = "note";
+    result.textContent = "Ищу на Turbo.az… (до 15 секунд)";
+    try {
+      const r = await api("/api/searches/check", { method: "POST", body: JSON.stringify(collect()) });
+      if (r.error) throw new Error(r.error);
+      lastUrl = r.url;
+      $("f-url").textContent = r.url;
+      result.className = "note ok";
+      result.innerHTML = `Найдено на Turbo.az: <b>${r.count}</b> (страниц: ${r.pages}${r.complete ? "" : ", прочитаны не все — сузьте поиск"}).
+        Отбор по моторам и расстоянию — после сохранения.`
+        + (r.sample.length ? "<br>" + r.sample.map(esc).join("<br>") : "");
+    } catch (e) {
+      result.className = "gone";
+      result.textContent = e.message;
+    }
+  });
+
+  $("f-save").addEventListener("click", async () => {
+    const r = await saveAndReport("/api/settings/search", collect(), result);
+    if (r && r.url) { lastUrl = r.url; $("f-url").textContent = r.url; }
+  });
+  const back = $("back");
+  if (back) back.onclick = showSettings;
+
+  renderModels();
+  renderEngines();
+  warn();
+}
+
 async function showAd(id) {
+  goBack = showCurrent;
+  document.getElementById("tabs").style.display = "none";
   document.getElementById("title").textContent = "Машина";
   if (tg) { tg.BackButton.show(); }
   app.innerHTML = '<div class="empty">Загрузка…</div>';
@@ -137,6 +859,7 @@ async function showAd(id) {
     app.innerHTML = `
       ${tg ? "" : '<button class="back" id="back">← Назад</button>'}
       <h2 style="margin:8px 0">${esc(ad.name)}, ${esc(ad.year)}</h2>
+      ${ad.removed_at ? `<div class="gone" style="margin-bottom:8px">Снято с продажи ${esc(dateTime(ad.removed_at))} · последняя цена ${esc(ad.price)} ₼</div>` : ""}
       <div class="gallery">${ad.photos.map((u) => `<img src="${esc(u)}" loading="lazy" alt="">`).join("")}</div>
       <div class="box kv">
         <b>Цена</b><span>${esc(ad.price)} ₼${ad.credit ? " · кредит/обмен" : ""}</span>
@@ -166,21 +889,49 @@ async function showAd(id) {
     const mark = async (status) => {
       await api(`/api/ad/${encodeURIComponent(id)}/mark`, { method: "POST", body: JSON.stringify({ status }) });
       if (tg) tg.HapticFeedback.notificationOccurred("success");
-      showTop();
+      showCurrent();
     };
     document.getElementById("like").onclick = () => mark(ad.status === "interesting" ? "sent" : "interesting");
     document.getElementById("nope").onclick = () => mark("rejected");
     document.getElementById("open").onclick = (e) => { e.preventDefault(); openLink(ad.url); };
     const back = document.getElementById("back");
-    if (back) back.onclick = showTop;
+    if (back) back.onclick = showCurrent;
   } catch (e) {
     app.innerHTML = `<div class="err">${esc(e.message)}</div>`;
   }
 }
 
-if (tg) tg.BackButton.onClick(showTop);
+if (tg) tg.BackButton.onClick(() => goBack());
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+document.getElementById("gear").addEventListener("click", showSettings);
+document.getElementById("run").addEventListener("click", runNow);
+
+// "Check now": the same steps as the cron, right away. Takes up to a minute.
+async function runNow() {
+  const btn = document.getElementById("run");
+  const text = document.getElementById("health-text");
+  btn.disabled = true;
+  btn.classList.add("spin");
+  running = true;
+  text.textContent = "Проверяю Turbo.az, разбираю и отправляю машины… до минуты";
+  try {
+    const h = await api("/api/run", { method: "POST" });
+    running = false; // let loadHealth() write the result
+    const errors = [...((h.scan || {}).errors || []), ...((h.review || {}).errors || []), ...((h.notify || {}).errors || [])];
+    if (tg) tg.HapticFeedback.notificationOccurred(errors.length ? "warning" : "success");
+    await loadHealth(); // the lamp text now shows this run's result
+    // Refresh the list on screen; editors keep what was typed.
+    if (document.getElementById("tabs").style.display !== "none") showCurrent();
+  } catch (e) {
+    text.textContent = e.message;
+  } finally {
+    running = false;
+    btn.disabled = false;
+    btn.classList.remove("spin");
+  }
+}
 loadHealth();
-showTop();
+setTab("top");
 setInterval(loadHealth, 60000);
 </script>
 </body>

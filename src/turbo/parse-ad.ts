@@ -12,6 +12,7 @@ export interface AdDetails {
   photos: string[];
   views: number | null;
   updated: string | null;
+  removed: boolean; // page shows "Снято с продажи"
 }
 
 export async function parseAdPage(res: Response, adUrl: URL): Promise<AdDetails> {
@@ -24,6 +25,7 @@ export async function parseAdPage(res: Response, adUrl: URL): Promise<AdDetails>
   let price = "";
   let priceDone = false;
   let stat = "";
+  let removed = false;
 
   await new HTMLRewriter()
     .on(".product-properties__i", {
@@ -69,6 +71,11 @@ export async function parseAdPage(res: Response, adUrl: URL): Promise<AdDetails>
       },
       text: (t) => { stat += t.text; },
     })
+    .on(".status-message--expired", {
+      element() {
+        removed = true;
+      },
+    })
     .transform(res)
     .arrayBuffer();
 
@@ -86,5 +93,6 @@ export async function parseAdPage(res: Response, adUrl: URL): Promise<AdDetails>
     photos,
     views: viewsLine ? Number(viewsLine.replace(/[^\d]/g, "")) : null,
     updated: updatedLine ? updatedLine.split(":").slice(1).join(":").trim() : null,
+    removed,
   };
 }

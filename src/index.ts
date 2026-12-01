@@ -1,5 +1,5 @@
 // Worker entry.
-//   cron           -> scanAll()
+//   cron           -> runAll(): scan, review, notify
 //   /admin/scan    -> run the scan now        (needs ?key=ADMIN_KEY)
 //   /tg/webhook    -> Telegram updates (secret header)
 //   /admin/review  -> review a few new ads    (needs ?key=ADMIN_KEY)
@@ -13,6 +13,7 @@ import type { Env } from "./env";
 import { scanAll } from "./scan/scan";
 import { reviewNew } from "./review/review";
 import { notifyReviewed } from "./notify/notify";
+import { runAll } from "./run";
 import { handleWebhook } from "./telegram/webhook";
 import { tg } from "./telegram/api";
 import { handleApi } from "./api/api";
@@ -98,22 +99,7 @@ export default {
   },
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(
-      (async () => {
-        // Each step runs even if the previous one failed; the result goes to 'health'.
-        const health: Record<string, unknown> = { at: new Date().toISOString() };
-        for (const [name, step] of [["scan", scanAll], ["review", reviewNew], ["notify", notifyReviewed]] as const) {
-          try {
-            health[name] = await step(env);
-          } catch (e) {
-            health[name] = { errors: [e instanceof Error ? e.message : String(e)] };
-          }
-        }
-        console.log("cron", JSON.stringify(health));
-        await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('health', ?)")
-          .bind(JSON.stringify(health)).run();
-      })(),
-    );
+    ctx.waitUntil(runAll(env, "cron").then((r) => console.log("cron", JSON.stringify(r))));
   },
 };
 

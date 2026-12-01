@@ -38,6 +38,30 @@ export interface Photo {
   base64: string;
 }
 
+// Try each model in turn. Busy/limit errors (429, 500, 503) get one retry before moving on.
+export async function reviewWithFallback(
+  apiKey: string,
+  models: string[],
+  prompt: string,
+  photos: Photo[],
+): Promise<{ review: AiReview; model: string }> {
+  const errors: string[] = [];
+  for (const model of models) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        return { review: await reviewWithGemini(apiKey, model, prompt, photos), model };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        errors.push(`${model}: ${msg.slice(0, 80)}`);
+        const busy = /Gemini (429|500|503)/.test(msg);
+        if (!busy) break;              // other errors: no point retrying this model
+        if (attempt === 1) await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  }
+  throw new Error(`Все модели ИИ недоступны: ${errors.join(" | ")}`);
+}
+
 export async function reviewWithGemini(
   apiKey: string,
   model: string,
