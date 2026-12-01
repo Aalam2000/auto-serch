@@ -30,6 +30,9 @@ interface AdRow {
 
 export async function recheckAds(env: Env): Promise<RecheckResult> {
   const result: RecheckResult = { reopened: 0, filteredOut: 0, unskipped: 0, skipped: 0 };
+  // No filter (after "clear all"): there are no ads to move either.
+  const hasFilter = await env.DB.prepare("SELECT 1 FROM settings WHERE key = 'filter'").first();
+  if (!hasFilter) return result;
   const filter = await loadFilter(env);
   const stmts: D1PreparedStatement[] = [];
   const setStatus = (id: string, status: string, reason: string | null) =>

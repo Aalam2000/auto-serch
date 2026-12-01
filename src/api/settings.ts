@@ -4,7 +4,8 @@ import type { Env } from "../env";
 import { checkTurboUrl } from "../turbo/fetch";
 import { runSearch } from "../turbo/search";
 import { recheckAds } from "../scan/recheck";
-import { buildPrompt, checkRequirements } from "../ai/prompt";
+import { buildPrompt, checkRequirements, type Requirements } from "../ai/prompt";
+import { draftRequirements } from "../ai/draft";
 import { testReview } from "../review/review";
 import { getCatalog } from "../turbo/catalog";
 import type { EngineRule, FilterSettings } from "../scan/filter";
@@ -245,4 +246,42 @@ export async function saveAi(env: Env, body: { requirements?: unknown; ai?: Reco
     env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").bind(key, value);
   await env.DB.batch([put("requirements", JSON.stringify(r)), put("prompt", prompt), put("ai", JSON.stringify(ai))]);
   return { ok: true };
+}
+
+// Owner's words -> filled requirements form. Nothing is saved.
+export async function draftPrompt(env: Env, body: { wish?: unknown; requirements?: unknown }) {
+  const wish = String(body.wish ?? "").trim();
+  if (!wish) return { error: "Опишите своими словами, что ищете" };
+  if (wish.length > 3000) return { error: "Описание: не длиннее 3000 символов" };
+  // Current form (may be unsaved) is the base for edits; an empty form means "write from scratch".
+  const cur = body.requirements ? checkRequirements(body.requirements) : null;
+  const ai = await loadJson(env, "ai");
+  const models = (ai.models as string[] | undefined) ?? (ai.model ? [String(ai.model)] : []);
+  if (models.length === 0) return { error: "Не заданы модели ИИ" };
+  const requirements = await draftRequirements(
+    env.GEMINI_API_KEY, models, wish, Array.isArray(cur) ? null : (cur as Requirements | null), await carContext(env),
+  );
+  return { requirements };
+}
+
+// "Mercedes-Benz: E-Class, 190; 1991-1995; motors: ..." from the main search, for the AI.
+async function carContext(env: Env): Promise<string> {
+  const search = await env.DB.prepare("SELECT name, url FROM searches ORDER BY id LIMIT 1").first<{ name: string; url: string }>();
+  if (!search) return "";
+  const p = new URL(search.url).searchParams;
+  const out = [search.name];
+  try {
+    const c = await getCatalog(env);
+    const names = (list: { value: string; label: string }[], key: string) =>
+      p.getAll(key).map((v) => list.find((o) => o.value === v)?.label).filter(Boolean).join(", ");
+    const makes = names(c.makes, "q[make][]"), models = names(c.models, "q[model][]");
+    if (makes) out.push(`марка ${makes}` + (models ? `, модели ${models}` : ""));
+  } catch {
+    // catalog is only for names
+  }
+  const y1 = p.get("q[year_from]"), y2 = p.get("q[year_to]");
+  if (y1 || y2) out.push(`годы ${y1 || "…"}–${y2 || "…"}`);
+  const f = (await loadJson(env, "filter")) as unknown as Partial<FilterSettings>;
+  if (f.engines?.length) out.push("моторы: " + f.engines.map((e) => e.label).join(", "));
+  return out.join("; ");
 }

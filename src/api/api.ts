@@ -2,9 +2,9 @@
 
 import type { Env } from "../env";
 import { checkInitData } from "./auth";
-import { checkSearchUrl, getSettings, previewPrompt, saveAi, saveNotify, saveSearchAndFilter, testPrompt } from "./settings";
+import { checkSearchUrl, draftPrompt, getSettings, previewPrompt, saveAi, saveNotify, saveSearchAndFilter, testPrompt } from "./settings";
 import { getCatalog } from "../turbo/catalog";
-import { runAll } from "../run";
+import { resetData, runAll, withLock } from "../run";
 import { checkTurboUrl, fetchTurbo } from "../turbo/fetch";
 import { parseAdPage } from "../turbo/parse-ad";
 
@@ -46,6 +46,11 @@ export async function handleApi(request: Request, env: Env, pathname: string): P
     if (r.busy) return json({ error: "Проверка уже идёт, подождите минуту и обновите." }, 409);
     return json(r.health);
   }
+  if (pathname === "/api/reset" && request.method === "POST") {
+    const r = await withLock(env, () => resetData(env));
+    if (r.busy) return json({ error: "Сейчас идёт проверка, подождите минуту и попробуйте снова." }, 409);
+    return json(r.value);
+  }
   if (pathname === "/api/settings" && request.method === "GET") return json(await getSettings(env));
   if (pathname === "/api/settings/search" && request.method === "PUT") {
     const body = (await request.json()) as Record<string, unknown>;
@@ -66,6 +71,14 @@ export async function handleApi(request: Request, env: Env, pathname: string): P
   if (pathname === "/api/prompt/preview" && request.method === "POST") {
     const r = await previewPrompt(await request.json());
     return json(r, "error" in r ? 400 : 200);
+  }
+  if (pathname === "/api/prompt/draft" && request.method === "POST") {
+    const body = await request.json();
+    return safe(async () => {
+      const r = await draftPrompt(env, body as object);
+      if ("error" in r) throw new Error(r.error);
+      return r;
+    });
   }
   if (pathname === "/api/prompt/test" && request.method === "POST") {
     const body = await request.json();
@@ -161,12 +174,14 @@ async function health(env: Env) {
 
   const h = JSON.parse(row.value) as {
     at: string;
+    idle?: string; // setup missing, some steps did not run
     queue?: number;
     scan?: { seen?: number; added?: number; passed?: number; removed?: number; errors?: string[] };
     review?: { reviewed?: number; removed?: number; errors?: string[] };
     notify?: { sent?: number; errors?: string[] };
   };
   const ageMin = Math.round((Date.now() - Date.parse(h.at)) / 60000);
+  if (h.idle && !h.scan) return { lamp: "yellow", text: h.idle, at: h.at };
   const scanErrors = h.scan?.errors ?? [];
   const otherErrors = [...(h.review?.errors ?? []), ...(h.notify?.errors ?? [])];
 
@@ -194,6 +209,10 @@ async function health(env: Env) {
   } else if (otherErrors.length > 0) {
     lamp = "yellow";
     text = `${plainError(otherErrors[0])} ` + summary;
+  }
+  if (h.idle && lamp === "green") {
+    lamp = "yellow";
+    text = `${h.idle} ` + summary;
   }
   return { lamp, text, at: h.at };
 }

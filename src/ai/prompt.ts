@@ -28,12 +28,13 @@ export interface Requirements {
   pluses: string[];        // nice to have
   extra: string;           // free text at the end
   summarySentences: string; // "2-4"
+  wish: string;             // owner's own words the AI filled this from; not in the prompt
 }
 
 export type CriterionKey = keyof Requirements["criteria"];
 
 // Order, answer field and fixed tail of each item.
-const ITEMS: { key: CriterionKey; field: string; title: string; tail?: string }[] = [
+export const ITEMS: { key: CriterionKey; field: string; title: string; tail?: string }[] = [
   { key: "body", field: "body_score (0-10)", title: "кузов" },
   { key: "rust", field: "rust_score (0-10, 10 = ржавчины нет)", title: "ржавчина" },
   { key: "accident", field: "accident_signs", title: "следы ДТП", tail: 'Если не видно, напиши "не видно".' },
@@ -125,6 +126,7 @@ export function checkRequirements(body: unknown): Requirements | string[] {
     pluses: list(b.pluses, "Плюсы"),
     extra: text(b.extra, "Дополнительно", 3000),
     summarySentences: sentences || "2-4",
+    wish: text(b.wish, "Описание своими словами", 3000),
   };
   return errors.length ? errors : r;
 }

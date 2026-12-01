@@ -39,17 +39,12 @@ export interface Photo {
 }
 
 // Try each model in turn. Busy/limit errors (429, 500, 503) get one retry before moving on.
-export async function reviewWithFallback(
-  apiKey: string,
-  models: string[],
-  prompt: string,
-  photos: Photo[],
-): Promise<{ review: AiReview; model: string }> {
+export async function withFallback<T>(models: string[], call: (model: string) => Promise<T>): Promise<{ value: T; model: string }> {
   const errors: string[] = [];
   for (const model of models) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        return { review: await reviewWithGemini(apiKey, model, prompt, photos), model };
+        return { value: await call(model), model };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         errors.push(`${model}: ${msg.slice(0, 80)}`);
@@ -62,32 +57,37 @@ export async function reviewWithFallback(
   throw new Error(`Все модели ИИ недоступны: ${errors.join(" | ")}`);
 }
 
-export async function reviewWithGemini(
+export async function reviewWithFallback(
   apiKey: string,
-  model: string,
+  models: string[],
   prompt: string,
   photos: Photo[],
-): Promise<AiReview> {
+): Promise<{ review: AiReview; model: string }> {
+  const r = await withFallback(models, (m) => reviewWithGemini(apiKey, m, prompt, photos));
+  return { review: r.value, model: r.model };
+}
+
+export function reviewWithGemini(apiKey: string, model: string, prompt: string, photos: Photo[]): Promise<AiReview> {
+  const parts = [{ text: prompt }, ...photos.map((p) => ({ inline_data: { mime_type: p.mime, data: p.base64 } }))];
+  return askJson<AiReview>(apiKey, model, parts, SCHEMA, 0.2);
+}
+
+// One Gemini request with a JSON answer by schema.
+export async function askJson<T>(
+  apiKey: string,
+  model: string,
+  parts: Record<string, unknown>[],
+  schema: object,
+  temperature: number,
+): Promise<T> {
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: prompt },
-              ...photos.map((p) => ({ inline_data: { mime_type: p.mime, data: p.base64 } })),
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: SCHEMA,
-          temperature: 0.2,
-        },
+        contents: [{ role: "user", parts }],
+        generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature },
       }),
     },
   );
@@ -100,5 +100,5 @@ export async function reviewWithGemini(
   };
   const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   if (!text) throw new Error("Gemini returned an empty answer");
-  return JSON.parse(text) as AiReview;
+  return JSON.parse(text) as T;
 }
