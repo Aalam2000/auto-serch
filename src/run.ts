@@ -5,6 +5,7 @@ import type { Env } from "./env";
 import { scanAll } from "./scan/scan";
 import { reviewNew } from "./review/review";
 import { notifyReviewed } from "./notify/notify";
+import { recheckAds } from "./scan/recheck";
 
 // A run that crashed leaves the lock; after this it is ignored.
 const LOCK_MAX_MS = 10 * 60 * 1000;
@@ -24,7 +25,9 @@ export async function runAll(env: Env, source: "cron" | "manual"): Promise<RunRe
   try {
     // Each step runs even if the previous one failed; the result goes to 'health'.
     const health: Record<string, unknown> = { at: now.toISOString(), source };
-    for (const [name, step] of [["scan", scanAll], ["review", reviewNew], ["notify", notifyReviewed]] as const) {
+    // recheck: the queue always follows the current rules (they or the filter code may have changed).
+    const steps = [["scan", scanAll], ["recheck", recheckAds], ["review", reviewNew], ["notify", notifyReviewed]] as const;
+    for (const [name, step] of steps) {
       try {
         health[name] = await step(env);
       } catch (e) {

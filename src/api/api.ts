@@ -172,7 +172,7 @@ async function health(env: Env) {
   // Last run in one line + what is waiting for the AI.
   const when = ageMin < 1 ? "только что" : `${ageMin} мин назад`;
   const removed = (h.scan?.removed ?? 0) + (h.review?.removed ?? 0);
-  let summary = `Проверка ${when}: на Turbo.az ${h.scan?.seen ?? 0}, новых объявлений ${h.scan?.added ?? 0}` +
+  let summary = `Проверка ${when}: в поиске ${h.scan?.seen ?? 0} объявл., из них появилось с прошлой проверки ${h.scan?.added ?? 0}` +
     `, разобрано ИИ ${h.review?.reviewed ?? 0}, в бот ${h.notify?.sent ?? 0}` + (removed ? `, снято ${removed}` : "") + ".";
   if (h.queue) {
     const ai = await env.DB.prepare("SELECT value FROM settings WHERE key = 'ai'").first<{ value: string }>();
