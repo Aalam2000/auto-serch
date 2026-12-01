@@ -54,6 +54,9 @@
   .reason.ai { color: #c0392b; }
   .reason.me { color: var(--hint); }
   .gone { font-size: 13px; color: #c0392b; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .chips button { border: 0; border-radius: 14px; padding: 4px 10px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+  .chips button.on { background: var(--btn); color: var(--btn-text); }
   .row.removed img { filter: grayscale(1); opacity: .7; }
   .gear { border: 0; background: none; font-size: 20px; padding: 0 2px; cursor: pointer; line-height: 1; }
   .gear:disabled { opacity: .4; cursor: default; }
@@ -230,26 +233,44 @@ async function showQueue() {
   }
 }
 
+// Refused: one timeline, newest refusal first, grouped by day. Chips filter by who refused.
+const REFUSED_KINDS = [
+  ["", "Все"], ["filtered_out", "Фильтр"], ["skipped", "Оценка ИИ"], ["rejected", "Вы 👎"],
+];
+const REFUSED_LABEL = { filtered_out: ["Фильтр", ""], skipped: ["Оценка ИИ", "ai"], rejected: ["Вы отклонили", "me"] };
+let refusedKind = "";
+
 async function showRefused() {
   document.getElementById("title").textContent = "Отказы";
   if (tg) tg.BackButton.hide();
   app.innerHTML = '<div class="empty">Загрузка…</div>';
   try {
     const { ads } = await api("/api/refused");
-    const groups = [
-      ["filtered_out", "Отсеял фильтр", ""],
-      ["skipped", "Низкая оценка ИИ", "ai"],
-      ["rejected", "Вы отклонили 👎", "me"],
-    ];
-    let html = "";
-    for (const [status, title, cls] of groups) {
-      const list = ads.filter((a) => a.status === status);
-      html += `<div class="section">${title} (${list.length})</div>`;
-      html += list.length
-        ? list.map((a) => plainRow(a, a.status_reason ? `<div class="reason ${cls}">${esc(a.status_reason)}</div>` : "")).join("")
-        : '<div class="empty">Нет</div>';
+    const when = (a) => a.status_at || a.first_seen;
+    ads.sort((x, y) => (when(x) < when(y) ? 1 : when(x) > when(y) ? -1 : 0));
+    const count = (k) => (k ? ads.filter((a) => a.status === k).length : ads.length);
+    const list = refusedKind ? ads.filter((a) => a.status === refusedKind) : ads;
+
+    let html = `<div class="chips">${REFUSED_KINDS.map(([k, l]) =>
+      `<button data-kind="${k}" class="${k === refusedKind ? "on" : ""}">${l} ${count(k)}</button>`).join("")}</div>
+      <div class="note">Сверху — отказанные последними.</div>`;
+    let day = "";
+    for (const a of list) {
+      const d = dayLabel(when(a));
+      if (d !== day) {
+        day = d;
+        html += `<div class="section">${esc(d)}</div>`;
+      }
+      const [who, cls] = REFUSED_LABEL[a.status] || [a.status, ""];
+      const time = new Date(when(a)).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      html += plainRow(a, `<div class="reason ${cls}">${esc(time)} · ${esc(who)}${a.status_reason ? ": " + esc(a.status_reason) : ""}</div>`);
     }
+    if (!list.length) html += '<div class="empty">Нет</div>';
     app.innerHTML = html;
+    app.querySelectorAll(".chips button").forEach((b) => b.addEventListener("click", () => {
+      refusedKind = b.dataset.kind;
+      showRefused();
+    }));
     bindRows();
   } catch (e) {
     app.innerHTML = `<div class="err">${esc(e.message)}</div>`;
@@ -265,20 +286,39 @@ function dateTime(iso) {
 const STATUS_LABEL = { interesting: "👍 было интересно", rejected: "👎 вы отклонили", sent: "присылал в бот",
   skipped: "низкая оценка ИИ", reviewed: "разобран ИИ", new: "не успел разобрать" };
 
+// "Сегодня" / "Вчера" / "29 ноября" for a list header, in the viewer's time zone.
+function dayLabel(iso) {
+  const d = new Date(iso);
+  const key = (x) => x.toLocaleDateString("ru-RU");
+  const today = new Date();
+  const yesterday = new Date(today.getTime() - 86400000);
+  if (key(d) === key(today)) return "Сегодня";
+  if (key(d) === key(yesterday)) return "Вчера";
+  return d.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
+}
+
 async function showRemoved() {
   document.getElementById("title").textContent = "Снятые";
   if (tg) tg.BackButton.hide();
   app.innerHTML = '<div class="empty">Загрузка…</div>';
   try {
     const { ads } = await api("/api/removed");
-    let html = `<div class="section">Сняты с продажи (${ads.length})</div>`;
-    html += ads.length
-      ? ads.map((a) => {
-          const change = a.first_price != null && a.first_price !== a.price ? ` (была ${esc(a.first_price)} ₼)` : "";
-          return plainRow(a, `<div class="gone">Снято ${esc(dateTime(a.removed_at))} · цена ${esc(a.price)} ₼${change}</div>
-            <div class="s">${esc(STATUS_LABEL[a.status] || a.status)} · в продаже с ${esc(dateTime(a.first_seen))}</div>`);
-        }).join("")
-      : '<div class="empty">Пока никто не снят</div>';
+    // Newest removal first; the server sorts too, this keeps the order whatever it sends.
+    ads.sort((x, y) => (x.removed_at < y.removed_at ? 1 : x.removed_at > y.removed_at ? -1 : 0));
+    let html = `<div class="note">Сняты с продажи: ${ads.length}. Сверху — снятые последними.</div>`;
+    let day = "";
+    for (const a of ads) {
+      const d = dayLabel(a.removed_at);
+      if (d !== day) {
+        day = d;
+        html += `<div class="section">${esc(d)}</div>`;
+      }
+      const change = a.first_price != null && a.first_price !== a.price ? ` (была ${esc(a.first_price)} ₼)` : "";
+      const time = new Date(a.removed_at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      html += plainRow(a, `<div class="gone">Снято в ${esc(time)} · цена ${esc(a.price)} ₼${change}</div>
+        <div class="s">${esc(STATUS_LABEL[a.status] || a.status)} · в продаже с ${esc(dateTime(a.first_seen))}</div>`);
+    }
+    if (!ads.length) html += '<div class="empty">Пока никто не снят</div>';
     app.innerHTML = html;
     app.querySelectorAll(".row").forEach((el) => el.classList.add("removed"));
     bindRows();
@@ -298,6 +338,27 @@ async function loadCatalog() {
 // Labels for option values; falls back to the raw value without the catalog.
 function labels(list, values) {
   return values.map((v) => (list || []).find((o) => o.value === v)?.label || v);
+}
+
+// The landing page is the site root of this same Worker.
+const LANDING_URL = location.origin + "/";
+
+async function copyLanding() {
+  const btn = document.getElementById("l-copy");
+  try {
+    await navigator.clipboard.writeText(LANDING_URL);
+  } catch {
+    // Old Telegram clients: select the text so the user can copy it by hand.
+    const range = document.createRange();
+    range.selectNodeContents(btn.closest(".box").querySelector("code"));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    btn.textContent = "Выделено";
+    return;
+  }
+  btn.textContent = "Скопировано ✓";
+  if (tg) tg.HapticFeedback.notificationOccurred("success");
+  setTimeout(() => { btn.textContent = "Копировать"; }, 2000);
 }
 
 async function showSettings() {
@@ -324,6 +385,17 @@ async function showSettings() {
     app.innerHTML = `
       ${tg ? "" : '<button class="back" id="back">← Назад</button>'}
       ${yearWarnings(x ? x.url : "", f.engines).map((w) => `<div class="warn">⚠️ ${esc(w)}</div>`).join("")}
+
+      <div class="box">
+        <h3>🌐 Лендинг</h3>
+        <div class="s">Страница для людей: описание и форма заявки. Заявки приходят вам в бот.</div>
+        <code>${esc(LANDING_URL)}</code>
+        <div class="actions">
+          <button id="l-open">Открыть</button>
+          <button id="l-copy">Копировать</button>
+          <button id="l-share">Переслать</button>
+        </div>
+      </div>
 
       <div class="box">
         <h3>🔎 Поиск и отбор <button class="link" data-edit="search" style="float:right">Изменить</button></h3>
@@ -363,6 +435,12 @@ async function showSettings() {
       </div>`;
 
     app.querySelectorAll("a.ext").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openLink(a.dataset.url); }));
+    document.getElementById("l-open").addEventListener("click", () => openLink(LANDING_URL));
+    document.getElementById("l-copy").addEventListener("click", copyLanding);
+    document.getElementById("l-share").addEventListener("click", () => {
+      const share = "https://t.me/share/url?url=" + encodeURIComponent(LANDING_URL);
+      if (tg && tg.openTelegramLink) tg.openTelegramLink(share); else window.open(share, "_blank");
+    });
     const editors = { search: showSearchEdit, notify: showNotifyEdit, ai: showAiEdit };
     app.querySelectorAll("button[data-edit]").forEach((b) => b.addEventListener("click", () => editors[b.dataset.edit](s)));
     const back = document.getElementById("back");

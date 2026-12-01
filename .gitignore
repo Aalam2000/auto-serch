@@ -7,6 +7,9 @@ node_modules/
 !.env.example
 .dev.vars*
 
+# Local files: images, drafts (tmp/files)
+tmp/
+
 # Local notes for Claude Code
 CLAUDE.md
 .claude/settings.local.json

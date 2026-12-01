@@ -79,7 +79,7 @@ export async function handleApi(request: Request, env: Env, pathname: string): P
     return safe(() => checkSearchUrl(env, body as Record<string, unknown>));
   }
   if (pathname === "/api/refused" && request.method === "GET") {
-    return json(await listByStatus(env, ["filtered_out", "skipped", "rejected"]));
+    return json(await listByStatus(env, ["filtered_out", "skipped", "rejected"], "COALESCE(a.status_at, a.first_seen) DESC"));
   }
 
   const m = pathname.match(/^\/api\/ad\/(\d+)(\/mark)?$/);
@@ -122,21 +122,22 @@ async function top(env: Env) {
 }
 
 // Queue / refused lists: everything the Mini App needs to tune the filter.
-async function listByStatus(env: Env, statuses: string[]) {
+// order: queue by first seen, refused by when it was refused (newest first).
+async function listByStatus(env: Env, statuses: string[], order = "a.status, a.first_seen DESC") {
   const marks = statuses.map(() => "?").join(", ");
   const { results } = await env.DB.prepare(
     `SELECT a.id, a.name, a.year, a.price, a.city, a.distance_km, a.engine, a.fuel, a.photo, a.url,
-            a.status, a.status_reason, a.first_seen,
+            a.status, a.status_reason, a.first_seen, a.status_at,
             (SELECT total_score FROM reviews WHERE ad_id = a.id ORDER BY id DESC LIMIT 1) AS total_score
        FROM ads a
       WHERE a.status IN (${marks}) AND a.removed_at IS NULL
-      ORDER BY a.status, a.first_seen DESC
+      ORDER BY ${order}
       LIMIT 300`,
   ).bind(...statuses).all();
   return { ads: results };
 }
 
-// Ads gone from Turbo.az: last price and when. Filter rejects are left out (wrong cars anyway).
+// Ads gone from Turbo.az: last price and when. Left out: filter rejects (wrong cars) and the owner's 👎.
 async function removed(env: Env) {
   const { results } = await env.DB.prepare(
     `SELECT a.id, a.name, a.year, a.price, a.city, a.distance_km, a.engine, a.fuel, a.photo, a.url,
@@ -144,7 +145,7 @@ async function removed(env: Env) {
             (SELECT price FROM price_history WHERE ad_id = a.id ORDER BY seen_at LIMIT 1) AS first_price,
             (SELECT total_score FROM reviews WHERE ad_id = a.id ORDER BY id DESC LIMIT 1) AS total_score
        FROM ads a
-      WHERE a.removed_at IS NOT NULL AND a.status != 'filtered_out'
+      WHERE a.removed_at IS NOT NULL AND a.status NOT IN ('filtered_out', 'rejected')
       ORDER BY a.removed_at DESC
       LIMIT 300`,
   ).all();
